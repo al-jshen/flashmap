@@ -18,7 +18,7 @@ def main():
     parser.add_argument("--prompt", default="How many positive whole-number divisors does 196 have?")
     parser.add_argument("--max-new-tokens", type=int, default=512)
     parser.add_argument("--temperature", type=float, default=0.0)
-    parser.add_argument("--num-steps", type=int, default=1, help="flow-map jumps per draft (1 or 2)")
+    parser.add_argument("--num-steps", type=int, default=1, help="flow-map jumps per draft (1 or 2); for a -Teacher model, Euler steps (1 to 32, e.g. 16)")
     args = parser.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"

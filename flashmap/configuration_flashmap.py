@@ -15,8 +15,10 @@ DEFAULT_JUMP_GRIDS = {
     "4": [0.0, 0.7906050682067871, 0.8172569274902344, 0.8379518389701843, 1.0],
 }
 MLP_TYPES = ("gelu", "swiglu")
-# Settings a converted drafter's config may name; this package serves only these values.
-FIXED_SETTINGS = {"sampler": "flow_map", "state_featurization": "posterior_noise"}
+# Samplers this package runs, each with its state featurization: the distilled flow
+# map (FlashMap, which drafts) and the flow it was distilled from (the teacher, a
+# one-time denoiser integrated by Euler steps; inference only, not served).
+SAMPLERS = {"flow_map": "posterior_noise", "flow": "posterior"}
 
 
 def jump_times(grid) -> list:
@@ -131,9 +133,12 @@ class FlashMapConfig(PretrainedConfig):
         self.time_schedule = time_schedule
         self.num_steps = num_steps
         self.jump_grids = dict(DEFAULT_JUMP_GRIDS if jump_grids is None else jump_grids)
-        for name, value in FIXED_SETTINGS.items():
-            if kwargs.pop(name, value) != value:
-                raise ValueError(f"this version of flashmap serves only {name}={value!r}")
+        self.sampler = kwargs.pop("sampler", "flow_map")
+        if self.sampler not in SAMPLERS:
+            raise ValueError(f"sampler must be one of {sorted(SAMPLERS)}, got {self.sampler!r}")
+        self.state_featurization = kwargs.pop("state_featurization", SAMPLERS[self.sampler])
+        if self.state_featurization != SAMPLERS[self.sampler]:
+            raise ValueError(f"sampler {self.sampler!r} needs state_featurization={SAMPLERS[self.sampler]!r}")
         kwargs.setdefault("tie_word_embeddings", False)
         super().__init__(**kwargs)
 

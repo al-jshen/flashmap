@@ -162,8 +162,11 @@ def grids_from_tau(t: torch.Tensor, tau: torch.Tensor, max_steps: int) -> dict:
 
 
 def from_deepspec(source: dict, target_model: str | None) -> dict:
-    if source.get("state_featurization") != "posterior_noise" or source.get("time_schedule") != "decoding_error":
-        raise ValueError("only DeepSpec flow maps (posterior_noise featurization, decoding_error schedule) convert")
+    featurization = source.get("state_featurization")
+    if featurization not in ("posterior_noise", "posterior") or source.get("time_schedule") != "decoding_error":
+        raise ValueError("only DeepSpec flow maps and posterior flows (decoding_error schedule) convert")
+    # a posterior flow is the teacher: one-time denoiser, Euler steps on the same grids
+    flow = featurization == "posterior"
     if not target_model:
         raise ValueError("a DeepSpec config does not name its target: pass --target-model")
     # the vocabulary the flow lives on, whose size the time schedule depends on
@@ -177,7 +180,8 @@ def from_deepspec(source: dict, target_model: str | None) -> dict:
         time_scale=float(source.get("dit_time_scale", 1000.0)),
         rope_theta=float(source.get("dit_rope_base", 10000.0)),  # its rope_theta is the target's
         noise_gate=source.get("noise_gate", "constant"),
-        jump_grids=decoding_error_grids(state_vocab_size or int(source["vocab_size"])),
+        jump_grids=decoding_error_grids(state_vocab_size or int(source["vocab_size"]), max_steps=32 if flow else 4),
+        **(dict(sampler="flow", state_featurization="posterior", num_steps=16) if flow else {}),
     )
 
 
@@ -374,11 +378,12 @@ def convert(checkpoint, output, target_model=None, model_card=None, draft_vocab=
     if draft_vocab:
         with safe_open(draft_vocab, "pt") as handle:
             vocab_size = min(DRAFT_VOCAB_SIZE, handle.get_slice("ids").get_shape()[0])
-    for key, value in vllm_fields(
+    serve = config.sampler != "flow"  # the teacher runs only through the reference model
+    for key, value in (vllm_fields(
         config.block_size, config.target_model, target_architectures(config.target_model), vocab_size
-    ).items():
+    ) if serve else {}).items():
         setattr(config, key, value)
-    for key, value in sglang_fields(config.target_model, config.vocab_size).items():
+    for key, value in (sglang_fields(config.target_model, config.vocab_size) if serve else {}).items():
         setattr(config, key, value)
 
     output.mkdir(parents=True, exist_ok=True)

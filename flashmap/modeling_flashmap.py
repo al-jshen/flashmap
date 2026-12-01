@@ -253,12 +253,18 @@ class FlashMapDraftModel(PreTrainedModel):
         self.anchor_norm = FlashMapRMSNorm(dim, config.rms_norm_eps)
         # State featurization (see embed_state).
         self.state_norm = FlashMapRMSNorm(target_dim, config.rms_norm_eps)
-        self.noise_norm = FlashMapRMSNorm(target_dim, config.rms_norm_eps)
-        self.noise_gate = nn.Parameter(torch.ones(1))
+        # The teacher flow (sampler "flow") reads its state through the posterior
+        # alone and is conditioned on one time; the flow map adds a noise term and the
+        # jump's end time.
+        self.is_flow = getattr(config, "sampler", "flow_map") == "flow"
+        if not self.is_flow:
+            self.noise_norm = FlashMapRMSNorm(target_dim, config.rms_norm_eps)
+            self.noise_gate = nn.Parameter(torch.ones(1))
         # The DiT.
         self.x_embed = nn.Linear(target_dim, dim)
         self.time_embed = FlashMapTimeEmbedding(config)  # the jump's start time s
-        self.jump_embed = FlashMapTimeEmbedding(config)  # the jump's end time t
+        if not self.is_flow:
+            self.jump_embed = FlashMapTimeEmbedding(config)  # the jump's end time t
         self.layers = nn.ModuleList(FlashMapLayer(config) for _ in range(config.num_hidden_layers))
         self.final_adaln = FlashMapAdaLayerNorm(config)
         self.head = nn.Linear(dim, target_dim)
@@ -291,7 +297,10 @@ class FlashMapDraftModel(PreTrainedModel):
         depend on the two times alone, so each jump computes them once."""
         if (s, t) not in self._time_cache:
             times = torch.tensor([s, t], device=self.device)
-            cond = (self.time_embed(times[:1]) + self.jump_embed(times[1:]))[None]
+            cond = self.time_embed(times[:1])
+            if not self.is_flow:
+                cond = cond + self.jump_embed(times[1:])
+            cond = cond[None]
             layers = [
                 [norm.modulation(cond) for norm in (block.self_attn_adaln, block.cross_attn_adaln, block.mlp_adaln)]
                 for block in self.layers
@@ -392,6 +401,8 @@ class FlashMapDraftModel(PreTrainedModel):
 
     def mix_state(self, posterior_embeds, state_embeds, s: float, t: float) -> torch.Tensor:
         """``embed_state`` from the state's two projections onto the embedding."""
+        if self.is_flow:  # at s = 0 the posterior is one uniform vector for every slot
+            return self.state_norm(posterior_embeds.to(self.dtype)).expand(state_embeds.shape)
         # the noise term's weight: noise_gate times the jump ("jump") or alone ("constant")
         jump = 1.0 if self.config.noise_gate == "constant" else t - s
         gate = (self.noise_gate.float() * jump).to(self.dtype)

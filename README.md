@@ -172,6 +172,21 @@ block) cuts the copies, at some cost in tokens per verification. Since 0.2.1 the
 cache in pages of the target attention's size on hybrid targets, which fits about twice as many requests as 0.2.0 did
 (`FLASHMAP_CONTEXT_CACHE=layers` restores 0.2.0's layout).
 
+## Teachers (this branch)
+
+The flows that the FlashMap drafters were distilled from are released for research as
+[j-shen/FlashMap-Qwen3-8B-Teacher](https://huggingface.co/j-shen/FlashMap-Qwen3-8B-Teacher) and
+[j-shen/FlashMap-Qwen3-4B-Teacher](https://huggingface.co/j-shen/FlashMap-Qwen3-4B-Teacher). A teacher shares
+FlashMap's architecture, but it is conditioned on one time and reads its state through the posterior alone
+(`sampler: "flow"` in its config); it drafts by Euler steps of the flow, 1 to 32 (default 16). It runs only
+through the reference model (`spec_generate`, as in the Quickstart), not through SGLang or vLLM:
+
+```bash
+python examples/generate.py --draft j-shen/FlashMap-Qwen3-8B-Teacher --target Qwen/Qwen3-8B --num-steps 16
+```
+
+`scripts/convert_checkpoint.py` converts a DeepSpec posterior flow into such a folder.
+
 ## Training
 
 FlashMap is trained in two stages: a flow over one-hot token blocks, then a flow map distilled from it. The
